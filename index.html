@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Transmissor Cyber - v3.0</title>
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: #050508;
+      color: #00f3ff;
+      font-family: 'Segoe UI', Roboto, monospace, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .card {
+      background: #0d0e15;
+      border: 2px solid #00f3ff;
+      border-radius: 16px;
+      padding: 35px;
+      text-align: center;
+      max-width: 420px;
+      width: 100%;
+      box-shadow: 0 0 25px rgba(0, 243, 255, 0.25);
+    }
+    h2 {
+      font-size: 1.2rem;
+      letter-spacing: 2px;
+      margin-bottom: 20px;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow: 0 0 8px #00f3ff;
+    }
+    .status-badge {
+      display: inline-block;
+      padding: 10px 20px;
+      border-radius: 30px;
+      font-size: 0.85rem;
+      font-weight: bold;
+      letter-spacing: 1px;
+      margin-bottom: 30px;
+      background: #121420;
+      color: #8b949e;
+      border: 1px solid #00f3ff;
+    }
+    .status-badge.live { 
+      background: rgba(0, 243, 255, 0.15); 
+      color: #00f3ff; 
+      border-color: #00f3ff;
+      box-shadow: 0 0 12px rgba(0, 243, 255, 0.4);
+    }
+    .status-badge.error { 
+      background: rgba(255, 0 85, 0.15); 
+      color: #ff0055; 
+      border-color: #ff0055; 
+      box-shadow: 0 0 12px rgba(255, 0, 85, 0.4);
+    }
+    .btn-start {
+      background: linear-gradient(135deg, #00f3ff, #0066ff);
+      color: #000;
+      border: none;
+      padding: 18px 24px;
+      font-size: 1rem;
+      font-weight: 900;
+      letter-spacing: 1.5px;
+      border-radius: 10px;
+      cursor: pointer;
+      width: 100%;
+      text-transform: uppercase;
+      box-shadow: 0 0 15px rgba(0, 243, 255, 0.4);
+      transition: all 0.2s;
+    }
+    .btn-start:hover { transform: scale(1.02); box-shadow: 0 0 25px rgba(0, 243, 255, 0.7); }
+    .btn-start:disabled { background: #1a1d2d; color: #484f58; box-shadow: none; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h2>TRANSMISSOR CYBER v3</h2>
+    <div id="status" class="status-badge">AGUARDANDO ATIVAÇÃO</div>
+    <button id="startBtn" class="btn-start" onclick="iniciarTransmissao()">[ ATIVAR CAMERA ]</button>
+  </div>
+
+  <script>
+    const TRANSMITTER_ID = "canal-transmissor-direto-2026";
+
+    const peerConfig = {
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'turn:openrelay.metered.ca:80', username: 'openrelay', credential: 'openrelay' },
+          { urls: 'turn:openrelay.metered.ca:443', username: 'openrelay', credential: 'openrelay' },
+          { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelay', credential: 'openrelay' }
+        ],
+        iceCandidatePoolSize: 10
+      }
+    };
+
+    let peer = null;
+    let localStream = null;
+
+    const statusEl = document.getElementById('status');
+    const startBtn = document.getElementById('startBtn');
+
+    function updateStatus(msg, type = '') {
+      statusEl.textContent = msg;
+      statusEl.className = 'status-badge ' + type;
+    }
+
+    async function iniciarTransmissao() {
+      try {
+        startBtn.disabled = true;
+        updateStatus('CAPTURANDO MÍDIA...', '');
+
+        // Captura câmera traseira preferencialmente se estiver no celular
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: true
+        }).catch(() => {
+          // Fallback para qualquer câmera disponível
+          return navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        });
+
+        updateStatus('REGISTRANDO NA REDE...', '');
+
+        peer = new Peer(TRANSMITTER_ID, peerConfig);
+
+        peer.on('open', () => {
+          updateStatus('SINAL ON-LINE (PRONTO)', 'live');
+          startBtn.style.display = 'none';
+        });
+
+        // ESCUTA PEDIDOS DE CONEXÃO DE DADOS DO RECEPTOR
+        peer.on('connection', (conn) => {
+          conn.on('data', (data) => {
+            if (data === 'SOLICITAR_STREAM') {
+              // Transmissor envia o vídeo direto para quem pediu
+              peer.call(conn.peer, localStream);
+            }
+          });
+        });
+
+        peer.on('error', (err) => {
+          console.error('Erro PeerJS:', err);
+          if (err.type === 'unavailable-id') {
+            updateStatus('ERRO: CANAL EM USO EM OUTRA ABA', 'error');
+          } else {
+            updateStatus('ERRO: ' + err.type, 'error');
+          }
+          startBtn.disabled = false;
+        });
+
+      } catch (err) {
+        console.error('Erro de câmera:', err);
+        updateStatus('ERRO: PERMISSÃO NEGADA', 'error');
+        startBtn.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
